@@ -1,32 +1,51 @@
 """Phase 0 checks for the API shell and database settings.
 
-Run from the backend folder:
+Run from the backend folder with either pytest or Python:
 
-    .\\.venv\\Scripts\\python.exe tests\\test_phase0.py
+    .\\.venv\\Scripts\\python.exe -m pytest tests\\test_phase0.py
+    .\\.venv\\Scripts\\python.exe -B tests\\test_phase0.py
 
-This does not install extra packages. It calls the health function, then
-starts Uvicorn briefly and requests /health with the Python standard library.
+These tests are isolated from backend/.env and do not connect to any database
+or bind a hardcoded network port.
 """
 
+from __future__ import annotations
+
 import json
+import os
 import sys
-import time
-import urllib.error
-import urllib.request
 from pathlib import Path
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from app import config
 from app.config import Settings
-from app.main import health
+from app.main import create_app, health
 
 
 def test_health_function():
-    body = health()
+    isolated_env = {
+        "DB_HOST": "localhost",
+        "DB_PORT": "5432",
+        "DB_NAME": "voltnexus_db",
+        "DB_USER": "example_user",
+        "DB_PASSWORD": "example_password",
+        "APP_ENV": "test",
+        "TEST_DB_NAME": "voltnexus_test_db",
+    }
+    with patch.object(config, "_env_loaded", True), patch.dict(os.environ, isolated_env, clear=True):
+        body = health()
+
     assert body["status"] == "ok"
     assert body["service"] == "voltnexus-api"
     assert body["phase"] == 0
     assert body["database"]["name"] == "voltnexus_db"
+    assert body["database"]["host"] == "localhost"
+    assert body["database"]["port"] == 5432
+    assert body["database"]["credentials_configured"] is True
     assert "password" not in body["database"]
     print("health function: PASS")
     print(json.dumps(body))
@@ -69,52 +88,27 @@ def test_connection_kwargs_shape():
 
 
 def test_health_http():
-    import subprocess
-
-    port = 8000
-    process = subprocess.Popen(
-        [
-            sys.executable,
-            "-m",
-            "uvicorn",
-            "app.main:app",
-            "--host",
-            "127.0.0.1",
-            "--port",
-            str(port),
-        ],
-        cwd=str(Path(__file__).resolve().parent.parent),
+    test_settings = Settings(
+        db_host="localhost",
+        db_port=5432,
+        db_name="voltnexus_db",
+        db_user="example_user",
+        db_password="example_password",
+        app_env="test",
     )
-    url = f"http://127.0.0.1:{port}/health"
-    try:
-        last_error = None
-        for _ in range(40):
-            if process.poll() is not None:
-                raise RuntimeError(f"Uvicorn exited early with code {process.returncode}")
-            try:
-                with urllib.request.urlopen(url, timeout=1) as response:
-                    raw = response.read().decode()
-                    status = response.status
-                break
-            except (urllib.error.URLError, ConnectionError, TimeoutError) as exc:
-                last_error = exc
-                time.sleep(0.25)
-        else:
-            raise RuntimeError(f"Could not reach {url}: {last_error}")
+    client = TestClient(create_app(test_settings))
+    response = client.get("/health")
+    body = response.json()
 
-        body = json.loads(raw)
-        assert status == 200
-        assert body["status"] == "ok"
-        assert body["database"]["name"] == "voltnexus_db"
-        assert "password" not in body["database"]
-        print("health HTTP request: PASS")
-        print(raw)
-    finally:
-        process.terminate()
-        try:
-            process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            process.kill()
+    assert response.status_code == 200
+    assert body["status"] == "ok"
+    assert body["service"] == "voltnexus-api"
+    assert body["phase"] == 0
+    assert body["database"]["name"] == "voltnexus_db"
+    assert body["database"]["credentials_configured"] is True
+    assert "password" not in body["database"]
+    print("health HTTP request: PASS")
+    print(response.text)
 
 
 if __name__ == "__main__":

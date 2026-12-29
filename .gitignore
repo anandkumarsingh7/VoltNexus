@@ -4,14 +4,12 @@
 !.env.example
 
 # Python
-**/.vnv/ 
 .venv/
 __pycache__/
 *.py[cod]
 .pytest_cache/
 
 # Node
-**/node_modules/
 node_modules/
 dist/
 dist-ssr/
