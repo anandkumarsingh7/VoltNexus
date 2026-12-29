@@ -1,18 +1,35 @@
-function App() {
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
+import AppLayout from './components/AppLayout.jsx'
+import { useSystemHealth } from './hooks/useSystemHealth.js'
+import BatteriesPage from './pages/BatteriesPage.jsx'
+import BatteryDetailPage from './pages/BatteryDetailPage.jsx'
+import DashboardPage from './pages/DashboardPage.jsx'
+import IngestionsPage from './pages/IngestionsPage.jsx'
+import NotFoundPage from './pages/NotFoundPage.jsx'
+import RoadmapModulePage from './pages/RoadmapModulePage.jsx'
+
+function AppShell() {
+  const health = useSystemHealth()
+
   return (
-    <main className="flex min-h-screen items-center justify-center bg-slate-950 p-6 text-slate-100">
-      <section className="w-full max-w-xl rounded-2xl border border-slate-800 bg-slate-900 p-8">
-        <p className="text-sm font-medium uppercase tracking-wide text-emerald-400">
-          Phase 0
-        </p>
-        <h1 className="mt-2 text-3xl font-semibold">VoltNexus</h1>
-        <p className="mt-4 leading-relaxed text-slate-300">
-          The frontend shell is running. Battery analytics, authentication,
-          and the dashboard are not part of this phase.
-        </p>
-      </section>
-    </main>
+    <AppLayout health={health}>
+      <Routes>
+        <Route path="/" element={<Navigate to="/dashboard" replace />} />
+        <Route path="/dashboard" element={<DashboardPage health={health} />} />
+        <Route path="/batteries" element={<BatteriesPage />} />
+        <Route path="/batteries/:batteryId" element={<BatteryDetailPage />} />
+        <Route path="/ingestions" element={<IngestionsPage />} />
+        <Route path="/roadmap/:moduleSlug" element={<RoadmapModulePage />} />
+        <Route path="*" element={<NotFoundPage />} />
+      </Routes>
+    </AppLayout>
   )
 }
 
-export default App
+export default function App() {
+  return (
+    <BrowserRouter>
+      <AppShell />
+    </BrowserRouter>
+  )
+}
