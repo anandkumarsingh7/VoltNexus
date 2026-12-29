@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, NavLink, useLocation } from 'react-router'
 import { CORE_NAV_ITEMS, ROADMAP_MODULES } from '../data/roadmap.js'
-import { BrandMarkIcon, CloseIcon, MenuIcon, NavIcon, ShieldIcon } from './Icons.jsx'
+import { BrandMarkIcon, CloseIcon, MenuIcon, NavIcon, RefreshIcon, ShieldIcon } from './Icons.jsx'
 import StatusPill from './StatusPill.jsx'
 
 function resolveOverallTone(health) {
@@ -97,11 +97,11 @@ function SidebarContent({ onNavigate }) {
         <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
           <div className="flex items-center gap-2 text-xs font-medium text-slate-300">
             <ShieldIcon className="h-4 w-4 shrink-0 text-emerald-400" />
-            <span>Frontend Foundation</span>
+            <span>Data Source Notice</span>
           </div>
           <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
-            Connected to live health probes only. Auth, CRUD, CSV upload, and ML
-            are pending later milestones.
+            Dashboard metrics use illustrative demo data. Only /health and /health/ready
+            are live API and database probes.
           </p>
         </div>
       </div>
@@ -111,15 +111,15 @@ function SidebarContent({ onNavigate }) {
 
 export default function AppLayout({ health, children }) {
   const location = useLocation()
-  const [drawerPath, setDrawerPath] = useState(null)
-  const drawerOpen = drawerPath === location.pathname
+  const [drawerKey, setDrawerKey] = useState(null)
+  const drawerOpen = drawerKey === location.key
   const overall = resolveOverallTone(health)
 
   useEffect(() => {
     if (!drawerOpen) return undefined
     const handleKeyDown = (event) => {
       if (event.key === 'Escape') {
-        setDrawerPath(null)
+        setDrawerKey(null)
       }
     }
     window.addEventListener('keydown', handleKeyDown)
@@ -144,21 +144,21 @@ export default function AppLayout({ health, children }) {
           <button
             type="button"
             aria-label="Close navigation menu"
-            onClick={() => setDrawerPath(null)}
+            onClick={() => setDrawerKey(null)}
             className="fixed inset-0 bg-slate-950/75 backdrop-blur-xs"
           />
           <aside className="fixed inset-y-0 left-0 z-10 w-72 max-w-[85vw] border-r border-slate-800 bg-slate-950 shadow-2xl">
             <div className="absolute right-3 top-4">
               <button
                 type="button"
-                onClick={() => setDrawerPath(null)}
+                onClick={() => setDrawerKey(null)}
                 aria-label="Close navigation menu"
                 className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-800 text-slate-400 hover:bg-slate-800 hover:text-slate-100 focus-visible:outline-2 focus-visible:outline-emerald-400"
               >
                 <CloseIcon className="h-4 w-4" />
               </button>
             </div>
-            <SidebarContent onNavigate={() => setDrawerPath(null)} />
+            <SidebarContent onNavigate={() => setDrawerKey(null)} />
           </aside>
         </div>
       ) : null}
@@ -168,7 +168,7 @@ export default function AppLayout({ health, children }) {
           <div className="flex min-w-0 items-center gap-3">
             <button
               type="button"
-              onClick={() => setDrawerPath(location.pathname)}
+              onClick={() => setDrawerKey(location.key)}
               aria-label="Open navigation menu"
               className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800 hover:text-slate-100 focus-visible:outline-2 focus-visible:outline-emerald-400 lg:hidden"
             >
@@ -184,10 +184,23 @@ export default function AppLayout({ health, children }) {
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2.5">
+          <div className="flex shrink-0 items-center gap-2">
+            {location.pathname === '/dashboard' ? (
+              <StatusPill label="Demo Data" tone="demo" className="hidden sm:inline-flex" />
+            ) : null}
             <StatusPill label={overall.label} tone={overall.tone} />
+            <button
+              type="button"
+              onClick={health.refresh}
+              disabled={health.loading}
+              aria-label="Refresh backend health status"
+              title="Refresh live /health and /health/ready status"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-800 bg-slate-900 text-slate-300 transition-colors hover:border-emerald-500/40 hover:text-emerald-300 focus-visible:outline-2 focus-visible:outline-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <RefreshIcon className={`h-3.5 w-3.5 ${health.loading ? 'animate-spin' : ''}`} />
+            </button>
             <span
-              className="hidden rounded-lg border border-slate-800 bg-slate-900/90 px-2.5 py-1.5 text-xs font-medium text-slate-400 sm:inline-flex"
+              className="hidden rounded-lg border border-slate-800 bg-slate-900/90 px-2.5 py-1.5 text-xs font-medium text-slate-400 md:inline-flex"
               title="Authentication is scheduled for Backend Milestone 3"
             >
               Auth · M3 Pending
@@ -202,7 +215,7 @@ export default function AppLayout({ health, children }) {
         <footer className="border-t border-slate-800/70 px-4 py-4 text-xs text-slate-500 sm:px-6 lg:px-8">
           <div className="mx-auto flex max-w-7xl flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
             <span>VoltNexus · React 19, Vite 8, Tailwind CSS 4, FastAPI &amp; PostgreSQL</span>
-            <span>No fabricated battery metrics or ML predictions are shown.</span>
+            <span>Dashboard overview uses labelled demo data; health probes are live.</span>
           </div>
         </footer>
       </div>

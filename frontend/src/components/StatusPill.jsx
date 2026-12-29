@@ -3,9 +3,17 @@ const TONE_STYLES = {
     pill: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300',
     dot: 'bg-emerald-400',
   },
+  info: {
+    pill: 'border-sky-500/30 bg-sky-500/10 text-sky-300',
+    dot: 'bg-sky-400',
+  },
   warn: {
     pill: 'border-amber-500/30 bg-amber-500/10 text-amber-300',
     dot: 'bg-amber-400',
+  },
+  demo: {
+    pill: 'border-amber-400/35 bg-amber-500/10 text-amber-200',
+    dot: 'bg-amber-300',
   },
   error: {
     pill: 'border-rose-500/30 bg-rose-500/10 text-rose-300',

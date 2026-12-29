@@ -144,6 +144,60 @@ export function ArrowRightIcon({ className }) {
   )
 }
 
+export function SearchIcon({ className }) {
+  return (
+    <SvgBase className={className}>
+      <circle cx="11" cy="11" r="7" />
+      <path d="m20 20-3.5-3.5" />
+    </SvgBase>
+  )
+}
+
+export function AlertTriangleIcon({ className }) {
+  return (
+    <SvgBase className={className}>
+      <path d="M10.3 3.9 2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z" />
+      <path d="M12 9v4" />
+      <path d="M12 17h.01" />
+    </SvgBase>
+  )
+}
+
+export function ActivityIcon({ className }) {
+  return (
+    <SvgBase className={className}>
+      <path d="M22 12h-4l-3 7-6-14-3 7H2" />
+    </SvgBase>
+  )
+}
+
+export function CheckCircleIcon({ className }) {
+  return (
+    <SvgBase className={className}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="m8.5 12.5 2.5 2.5 4.5-5" />
+    </SvgBase>
+  )
+}
+
+export function TrendingUpIcon({ className }) {
+  return (
+    <SvgBase className={className}>
+      <path d="m3 17 6-6 4 4 8-8" />
+      <path d="M14 7h7v7" />
+    </SvgBase>
+  )
+}
+
+export function SortIcon({ className }) {
+  return (
+    <SvgBase className={className}>
+      <path d="m8 9 4-4 4 4" />
+      <path d="m16 15-4 4-4-4" />
+    </SvgBase>
+  )
+}
+
 export function NavIcon({ name, className = 'h-4 w-4 shrink-0' }) {
   switch (name) {
     case 'dashboard':
