@@ -17,11 +17,14 @@ ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
 
 ALLOWED_APP_ENVS = frozenset({"development", "test", "production"})
 ALLOWED_JWT_ALGORITHMS = frozenset({"HS256"})
+ALLOWED_EMAIL_PROVIDERS = frozenset({"disabled", "smtp"})
+ALLOWED_SMTP_SECURITY = frozenset({"starttls", "ssl"})
 DEFAULT_CORS_ORIGINS = ("http://127.0.0.1:5173", "http://localhost:5173")
 TEST_DB_NAME_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9_]*_test_db$")
 DEV_DB_NAME = "voltnexus_db"
 PLACEHOLDER_PREFIX = "replace_with_"
 MIN_JWT_SECRET_LENGTH = 32
+MIN_OTP_SECRET_LENGTH = 32
 
 _env_loaded = False
 
@@ -120,6 +123,25 @@ class Settings:
     auth_rate_limit_window_seconds: int = 900
     auth_rate_limit_max_keys: int = 10000
     trusted_proxy_count: int = 0
+    auth_otp_rate_limit: int = 10
+    auth_resend_rate_limit: int = 5
+    auth_forgot_password_rate_limit: int = 5
+    auth_reset_password_rate_limit: int = 10
+    auth_change_password_rate_limit: int = 5
+    auth_refresh_rate_limit: int = 30
+    otp_secret_key: str = ""
+    otp_ttl_minutes: int = 10
+    otp_max_attempts: int = 5
+    otp_resend_cooldown_seconds: int = 60
+    email_provider: str = "disabled"
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_from_email: str = ""
+    smtp_from_name: str = "VoltNexus"
+    smtp_security: str = "starttls"
+    smtp_timeout_seconds: int = 10
 
     @property
     def credentials_configured(self) -> bool:
@@ -207,6 +229,34 @@ class Settings:
             raise RuntimeError("AUTH_RATE_LIMIT_MAX_KEYS must be >= 1.")
         if self.trusted_proxy_count < 0:
             raise RuntimeError("TRUSTED_PROXY_COUNT must be >= 0.")
+        if self.auth_otp_rate_limit < 1:
+            raise RuntimeError("AUTH_OTP_RATE_LIMIT must be >= 1.")
+        if self.auth_resend_rate_limit < 1:
+            raise RuntimeError("AUTH_RESEND_RATE_LIMIT must be >= 1.")
+        if self.auth_forgot_password_rate_limit < 1:
+            raise RuntimeError("AUTH_FORGOT_PASSWORD_RATE_LIMIT must be >= 1.")
+        if self.auth_reset_password_rate_limit < 1:
+            raise RuntimeError("AUTH_RESET_PASSWORD_RATE_LIMIT must be >= 1.")
+        if self.auth_change_password_rate_limit < 1:
+            raise RuntimeError("AUTH_CHANGE_PASSWORD_RATE_LIMIT must be >= 1.")
+        if self.auth_refresh_rate_limit < 1:
+            raise RuntimeError("AUTH_REFRESH_RATE_LIMIT must be >= 1.")
+        if self.otp_ttl_minutes < 1:
+            raise RuntimeError("OTP_TTL_MINUTES must be >= 1.")
+        if self.otp_max_attempts < 1:
+            raise RuntimeError("OTP_MAX_ATTEMPTS must be >= 1.")
+        if self.otp_resend_cooldown_seconds < 1:
+            raise RuntimeError("OTP_RESEND_COOLDOWN_SECONDS must be >= 1.")
+        if self.email_provider not in ALLOWED_EMAIL_PROVIDERS:
+            allowed = ", ".join(sorted(ALLOWED_EMAIL_PROVIDERS))
+            raise RuntimeError(f"EMAIL_PROVIDER must be one of: {allowed}.")
+        if self.smtp_security not in ALLOWED_SMTP_SECURITY:
+            allowed = ", ".join(sorted(ALLOWED_SMTP_SECURITY))
+            raise RuntimeError(f"SMTP_SECURITY must be one of: {allowed}.")
+        if not 1 <= self.smtp_port <= 65535:
+            raise RuntimeError("SMTP_PORT must be between 1 and 65535.")
+        if self.smtp_timeout_seconds < 1:
+            raise RuntimeError("SMTP_TIMEOUT_SECONDS must be >= 1.")
         if "*" in self.cors_origins:
             raise RuntimeError("CORS_ORIGINS must not contain '*' when credentials are enabled.")
         assert_safe_test_db_name(self.test_db_name)
@@ -224,6 +274,26 @@ class Settings:
                 raise RuntimeError("Production requires at least one HTTPS origin in CORS_ORIGINS.")
             if any(not origin.lower().startswith("https://") for origin in self.cors_origins):
                 raise RuntimeError("Production requires all CORS_ORIGINS entries to use https://.")
+            otp_secret = self.otp_secret_key.strip()
+            if (
+                not otp_secret
+                or len(otp_secret) < MIN_OTP_SECRET_LENGTH
+                or otp_secret.lower().startswith(PLACEHOLDER_PREFIX)
+            ):
+                raise RuntimeError(
+                    f"Production requires OTP_SECRET_KEY of at least {MIN_OTP_SECRET_LENGTH} "
+                    "non-placeholder characters."
+                )
+            if self.email_provider != "smtp":
+                raise RuntimeError("Production requires EMAIL_PROVIDER=smtp.")
+            for field_name, field_val in (
+                ("SMTP_HOST", self.smtp_host.strip()),
+                ("SMTP_USERNAME", self.smtp_username.strip()),
+                ("SMTP_PASSWORD", self.smtp_password.strip()),
+                ("SMTP_FROM_EMAIL", self.smtp_from_email.strip()),
+            ):
+                if not field_val or field_val.lower().startswith(PLACEHOLDER_PREFIX):
+                    raise RuntimeError(f"Production requires {field_name} to be configured.")
 
 
 def get_settings(*, load_env: bool = True) -> Settings:
@@ -294,6 +364,65 @@ def get_settings(*, load_env: bool = True) -> Settings:
         os.getenv("TRUSTED_PROXY_COUNT", "0"),
         minimum=0,
     )
+    otp_rate_limit = _parse_int(
+        "AUTH_OTP_RATE_LIMIT",
+        os.getenv("AUTH_OTP_RATE_LIMIT", "10"),
+        minimum=1,
+    )
+    resend_rate_limit = _parse_int(
+        "AUTH_RESEND_RATE_LIMIT",
+        os.getenv("AUTH_RESEND_RATE_LIMIT", "5"),
+        minimum=1,
+    )
+    forgot_password_rate_limit = _parse_int(
+        "AUTH_FORGOT_PASSWORD_RATE_LIMIT",
+        os.getenv("AUTH_FORGOT_PASSWORD_RATE_LIMIT", "5"),
+        minimum=1,
+    )
+    reset_password_rate_limit = _parse_int(
+        "AUTH_RESET_PASSWORD_RATE_LIMIT",
+        os.getenv("AUTH_RESET_PASSWORD_RATE_LIMIT", "10"),
+        minimum=1,
+    )
+    change_password_rate_limit = _parse_int(
+        "AUTH_CHANGE_PASSWORD_RATE_LIMIT",
+        os.getenv("AUTH_CHANGE_PASSWORD_RATE_LIMIT", "5"),
+        minimum=1,
+    )
+    refresh_rate_limit = _parse_int(
+        "AUTH_REFRESH_RATE_LIMIT",
+        os.getenv("AUTH_REFRESH_RATE_LIMIT", "30"),
+        minimum=1,
+    )
+    otp_ttl_minutes = _parse_int(
+        "OTP_TTL_MINUTES",
+        os.getenv("OTP_TTL_MINUTES", "10"),
+        minimum=1,
+    )
+    otp_max_attempts = _parse_int(
+        "OTP_MAX_ATTEMPTS",
+        os.getenv("OTP_MAX_ATTEMPTS", "5"),
+        minimum=1,
+    )
+    otp_resend_cooldown_seconds = _parse_int(
+        "OTP_RESEND_COOLDOWN_SECONDS",
+        os.getenv("OTP_RESEND_COOLDOWN_SECONDS", "60"),
+        minimum=1,
+    )
+    email_provider = os.getenv("EMAIL_PROVIDER", "disabled").strip().lower()
+    if email_provider not in ALLOWED_EMAIL_PROVIDERS:
+        allowed = ", ".join(sorted(ALLOWED_EMAIL_PROVIDERS))
+        raise RuntimeError(f"EMAIL_PROVIDER must be one of: {allowed}.")
+    smtp_security = os.getenv("SMTP_SECURITY", "starttls").strip().lower()
+    if smtp_security not in ALLOWED_SMTP_SECURITY:
+        allowed = ", ".join(sorted(ALLOWED_SMTP_SECURITY))
+        raise RuntimeError(f"SMTP_SECURITY must be one of: {allowed}.")
+    smtp_port = _parse_int("SMTP_PORT", os.getenv("SMTP_PORT", "587"), minimum=1, maximum=65535)
+    smtp_timeout_seconds = _parse_int(
+        "SMTP_TIMEOUT_SECONDS",
+        os.getenv("SMTP_TIMEOUT_SECONDS", "10"),
+        minimum=1,
+    )
     cookie_secure = _parse_bool("COOKIE_SECURE", os.getenv("COOKIE_SECURE", "false"))
     cors_raw = os.getenv("CORS_ORIGINS", ",".join(DEFAULT_CORS_ORIGINS))
     cors_origins = _parse_cors_origins(cors_raw)
@@ -335,4 +464,23 @@ def get_settings(*, load_env: bool = True) -> Settings:
         auth_rate_limit_window_seconds=rate_limit_window_seconds,
         auth_rate_limit_max_keys=rate_limit_max_keys,
         trusted_proxy_count=trusted_proxy_count,
+        auth_otp_rate_limit=otp_rate_limit,
+        auth_resend_rate_limit=resend_rate_limit,
+        auth_forgot_password_rate_limit=forgot_password_rate_limit,
+        auth_reset_password_rate_limit=reset_password_rate_limit,
+        auth_change_password_rate_limit=change_password_rate_limit,
+        auth_refresh_rate_limit=refresh_rate_limit,
+        otp_secret_key=os.getenv("OTP_SECRET_KEY", "").strip(),
+        otp_ttl_minutes=otp_ttl_minutes,
+        otp_max_attempts=otp_max_attempts,
+        otp_resend_cooldown_seconds=otp_resend_cooldown_seconds,
+        email_provider=email_provider,
+        smtp_host=os.getenv("SMTP_HOST", "").strip(),
+        smtp_port=smtp_port,
+        smtp_username=os.getenv("SMTP_USERNAME", "").strip(),
+        smtp_password=os.getenv("SMTP_PASSWORD", "").strip(),
+        smtp_from_email=os.getenv("SMTP_FROM_EMAIL", "").strip(),
+        smtp_from_name=os.getenv("SMTP_FROM_NAME", "VoltNexus").strip() or "VoltNexus",
+        smtp_security=smtp_security,
+        smtp_timeout_seconds=smtp_timeout_seconds,
     )

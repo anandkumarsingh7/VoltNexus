@@ -181,12 +181,29 @@ def test_production_fail_fast_validation():
         ).validate_runtime()
 
     # Valid production settings pass
-    _make_settings(
+    prod_base = dict(
         app_env="production",
         jwt_secret_key=strong_secret,
+        otp_secret_key="o" * 40,
         cookie_secure=True,
         cors_origins=("https://app.example.com",),
-    ).validate_runtime()
+        email_provider="smtp",
+        smtp_host="smtp-relay.example.com",
+        smtp_username="example_smtp_user",
+        smtp_password="example_smtp_password",
+        smtp_from_email="noreply@example.com",
+    )
+    _make_settings(**prod_base).validate_runtime()
+
+    # Production requires non-placeholder OTP_SECRET_KEY
+    with pytest.raises(RuntimeError, match="OTP_SECRET_KEY"):
+        _make_settings(**{**prod_base, "otp_secret_key": "replace_with_short"}).validate_runtime()
+
+    # Production requires EMAIL_PROVIDER=smtp and real SMTP fields
+    with pytest.raises(RuntimeError, match="EMAIL_PROVIDER"):
+        _make_settings(**{**prod_base, "email_provider": "disabled"}).validate_runtime()
+    with pytest.raises(RuntimeError, match="SMTP_PASSWORD"):
+        _make_settings(**{**prod_base, "smtp_password": "replace_with_smtp_password"}).validate_runtime()
 
 
 def test_production_disables_openapi_docs():
@@ -194,8 +211,14 @@ def test_production_disables_openapi_docs():
         _make_settings(
             app_env="production",
             jwt_secret_key="b" * 40,
+            otp_secret_key="o" * 40,
             cookie_secure=True,
             cors_origins=("https://app.example.com",),
+            email_provider="smtp",
+            smtp_host="smtp-relay.example.com",
+            smtp_username="example_smtp_user",
+            smtp_password="example_smtp_password",
+            smtp_from_email="noreply@example.com",
         )
     )
     client = TestClient(app)
@@ -469,8 +492,14 @@ def test_production_health_endpoint_hides_database_details():
         db_user="secret_prod_user",
         db_password="secret_prod_password",
         jwt_secret_key="p" * 40,
+        otp_secret_key="o" * 40,
         cookie_secure=True,
         cors_origins=("https://app.example.com",),
+        email_provider="smtp",
+        smtp_host="smtp-relay.example.com",
+        smtp_username="example_smtp_user",
+        smtp_password="example_smtp_password",
+        smtp_from_email="noreply@example.com",
     )
     client = TestClient(create_app(prod_settings))
     response = client.get("/health")

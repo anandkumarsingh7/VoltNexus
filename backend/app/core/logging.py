@@ -9,7 +9,7 @@ REDACTED = "[REDACTED]"
 
 _BEARER_PATTERN = re.compile(r"(?i)\b(bearer)\s+[A-Za-z0-9\-._~+/]+=*")
 _KEY_VALUE_PATTERN = re.compile(
-    r"(?i)\b(password|passwd|secret|jwt_secret_key|authorization|cookie|set-cookie|token|refresh_token|access_token)"
+    r"(?i)\b(password|passwd|secret|jwt_secret_key|otp_secret_key|smtp_password|otp|otp_code|authorization|cookie|set-cookie|token|refresh_token|access_token)"
     r"(\s*[:=]\s*)(\"[^\"]*\"|'[^']*'|[^\s,;]+)"
 )
 

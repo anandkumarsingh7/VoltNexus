@@ -1,4 +1,8 @@
-"""Minimal in-memory sliding-window rate limiter for auth login and signup.
+"""Minimal in-memory sliding-window rate limiter for auth endpoints.
+
+Protects login, signup, refresh, email OTP verification, resend,
+forgot-password, reset-password, and change-password routes using
+separate per-route IP buckets.
 
 IMPORTANT LIMITATION:
 This limiter stores counters strictly in local process memory. Limits are
@@ -147,3 +151,59 @@ def enforce_signup_rate_limit(
 ) -> None:
     """FastAPI dependency enforcing the signup-only rate limiter."""
     _enforce_limiter(request, request.app.state.signup_rate_limiter, "signup", settings)
+
+
+def enforce_otp_rate_limit(
+    request: Request,
+    settings: Settings = Depends(get_app_settings),
+) -> None:
+    """FastAPI dependency enforcing the email OTP verification rate limiter."""
+    _enforce_limiter(request, request.app.state.otp_rate_limiter, "otp", settings)
+
+
+def enforce_resend_rate_limit(
+    request: Request,
+    settings: Settings = Depends(get_app_settings),
+) -> None:
+    """FastAPI dependency enforcing the resend verification email rate limiter."""
+    _enforce_limiter(request, request.app.state.resend_rate_limiter, "resend", settings)
+
+
+def enforce_forgot_password_rate_limit(
+    request: Request,
+    settings: Settings = Depends(get_app_settings),
+) -> None:
+    """FastAPI dependency enforcing the forgot-password rate limiter."""
+    _enforce_limiter(
+        request, request.app.state.forgot_password_rate_limiter, "forgot_password", settings
+    )
+
+
+def enforce_reset_password_rate_limit(
+    request: Request,
+    settings: Settings = Depends(get_app_settings),
+) -> None:
+    """FastAPI dependency enforcing the reset-password rate limiter."""
+    _enforce_limiter(
+        request, request.app.state.reset_password_rate_limiter, "reset_password", settings
+    )
+
+
+def enforce_change_password_rate_limit(
+    request: Request,
+    settings: Settings = Depends(get_app_settings),
+) -> None:
+    """FastAPI dependency enforcing the change-password rate limiter."""
+    _enforce_limiter(
+        request, request.app.state.change_password_rate_limiter, "change_password", settings
+    )
+
+
+def enforce_refresh_rate_limit(
+    request: Request,
+    settings: Settings = Depends(get_app_settings),
+) -> None:
+    """FastAPI dependency enforcing the token refresh rate limiter."""
+    _enforce_limiter(
+        request, request.app.state.refresh_rate_limiter, "refresh", settings
+    )

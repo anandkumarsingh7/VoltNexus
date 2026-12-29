@@ -1,53 +1,61 @@
-# 02 — Core Database Entities & Proposed PostgreSQL Schema
+# 02 — Core Database Entities & PostgreSQL Schema
 
-> **Status notice:** The live `voltnexus_db` database (**PostgreSQL 18.7**) currently contains **0 user tables**. Everything in this document is a **PROPOSED blueprint — do NOT apply yet.**
+> **Status notice:**
+> - `voltnexus_test_db` (**PostgreSQL 18.7**) runs migrations `001_init_core` and `002_auth_email_and_sessions` (**7 tables** total) for automated testing.
+> - `voltnexus_db` (local development DB) currently remains **untouched (0 user tables)** until explicit approval is granted to migrate it after the auth UI milestones are verified.
 
 ---
 
 ## 1. Approved Database Design Decisions
 
-- **Single relational database:** PostgreSQL `18.7` (`voltnexus_db`) using the existing **`psycopg 3`** driver.
-- **Migration tool:** **Numbered SQL migration files** (`backend/migrations/001_init_core.sql`, `002_*.sql`, …) tracked by a `schema_migrations` table via a small Python runner. **Do not introduce SQLAlchemy or Alembic.**
-- **Lean Phase 1 core (5 tables only):**
-  1. `schema_migrations`
-  2. `users`
-  3. `batteries`
-  4. `ingestion_jobs`
-  5. `battery_cycle_summaries`
-- **Deferred tables (NOT in Phase 1 migrations):** `refresh_sessions`, `lifecycle_events`, `ingestion_row_errors`, `battery_telemetry_points`, `model_registry`, and `health_predictions`. They stay documented below so the full VoltNexus roadmap stays cohesive without bloating Phase 1.
-- **Strict per-user isolation:** Every battery and child query filters by `owner_id = current_user.id`. Admin functionality is deferred.
-- **Primary keys:** `UUID DEFAULT gen_random_uuid()` for resource entities (`users`, `batteries`, `ingestion_jobs`) so public URLs don't expose sequential row counts; `BIGINT GENERATED ALWAYS AS IDENTITY` for high-row measurement tables (`battery_cycle_summaries`). *(PostgreSQL 18 also provides `uuidv7()` natively if time-ordered UUIDs are wanted later.)*
+- **Single relational database:** PostgreSQL `18.7` using the existing **`psycopg 3`** driver and `psycopg_pool`.
+- **Migration tool:** **Numbered SQL migration files** (`backend/migrations/001_init_core.sql`, `002_auth_email_and_sessions.sql`, …) tracked by a `schema_migrations` table via `backend/migrations/migrate.py`. **Do not introduce SQLAlchemy or Alembic.**
+- **Active Phase 1 + Auth Step 2A schema (7 tables):**
+  1. `schema_migrations` *(001 / runner bootstrap)*
+  2. `users` *(001, extended in 002 with `email_verified_at`, `password_changed_at`)*
+  3. `batteries` *(001)*
+  4. `ingestion_jobs` *(001)*
+  5. `battery_cycle_summaries` *(001)*
+  6. `email_otp_codes` *(added in 002 for signup verification & password reset)*
+  7. `refresh_sessions` *(promoted in 002 for opaque refresh rotation, replay detection, and per-device session management)*
+- **Deferred tables (NOT created yet):** `lifecycle_events`, `ingestion_row_errors`, `battery_telemetry_points`, `model_registry`, and `health_predictions`. They stay documented below so the full VoltNexus roadmap stays cohesive.
+- **Strict per-user isolation:** Every battery, child measurement, and session query filters by `owner_id = current_user.id` / `user_id = current_user.id`. Admin functionality is deferred.
+- **Primary keys:** `UUID DEFAULT gen_random_uuid()` for resource entities (`users`, `batteries`, `ingestion_jobs`, `email_otp_codes`, `refresh_sessions`); `BIGINT GENERATED ALWAYS AS IDENTITY` for high-row measurement tables (`battery_cycle_summaries`).
 - **Timestamps & types:** `TIMESTAMPTZ` in UTC everywhere; `NUMERIC` for rated specs/thresholds; `DOUBLE PRECISION` for continuous sensor/cycle measurements.
-- **Safe deletion:** Soft-archive batteries (`lifecycle_status = 'archived'`) and use `ON DELETE RESTRICT` on historical measurement links so scientific/audit data isn't silently lost.
+- **Safe deletion:** Soft-archive batteries (`lifecycle_status = 'archived'`) and use `ON DELETE RESTRICT` on historical measurement links so scientific/audit data isn't silently lost. Auth-only transient tables (`email_otp_codes`, `refresh_sessions`) use `ON DELETE CASCADE` on `users(id)`.
 - **Configurable EOL assumption:** `eol_soh_threshold_pct` defaults to `80.00` — explicitly a **configurable project assumption, not a universal battery safety standard**.
 
 ---
 
 ## 2. Core Entities & Relationships
 
-### Phase 1 Core ER Diagram (5 Tables, 4 Domain Entities)
+### Active Schema ER Diagram (7 Tables)
 
 ```mermaid
 erDiagram
     users ||--o{ batteries : "owns"
     users ||--o{ ingestion_jobs : "uploads"
+    users ||--o{ email_otp_codes : "receives OTPs"
+    users ||--o{ refresh_sessions : "holds sessions"
+    refresh_sessions o|--o| refresh_sessions : "rotated into"
     batteries ||--o{ ingestion_jobs : "receives cycle CSVs"
     batteries ||--o{ battery_cycle_summaries : "has cycles"
     ingestion_jobs ||--o{ battery_cycle_summaries : "inserts"
 ```
 
-*(Future roadmap tables—`refresh_sessions`, `lifecycle_events`, `ingestion_row_errors`, `battery_telemetry_points`, `model_registry`, `health_predictions`—attach cleanly to `users`, `batteries`, and `ingestion_jobs` via foreign keys when introduced.)*
+*(Future roadmap tables—`lifecycle_events`, `ingestion_row_errors`, `battery_telemetry_points`, `model_registry`, `health_predictions`—attach cleanly to `users`, `batteries`, and `ingestion_jobs` via foreign keys when introduced.)*
 
 ### Entity Responsibility Matrix
 
-| Table | Phase | Supports VoltNexus Module(s) | Purpose |
+| Table | Status | Supports VoltNexus Module(s) | Purpose |
 | --- | --- | --- | --- |
-| `schema_migrations` | **Phase 1 Core (Infra)** | Foundation | Tracks applied numbered SQL migration files. |
-| `users` | **Phase 1 Core** | User Authentication | User accounts, Argon2id password hash, `token_version` for global session invalidation. |
-| `batteries` | **Phase 1 Core** | Battery Intelligence, Fleet Intelligence, Digital Twin / Second-Life / Circular foundations | Per-user EV battery/cell registry, specs, configurable EOL assumption, lifecycle status. |
-| `ingestion_jobs` | **Phase 1 Core** | Battery Intelligence, Reports & Insights | Audit record for every one-battery CSV upload, SHA-256 dedupe hash, counters, and capped error details (`error_summary` JSONB). |
-| `battery_cycle_summaries` | **Phase 1 Core** | Battery Intelligence, Fleet Intelligence, Digital Twin foundation | Cleaned per-cycle measurements (primary source for charts and future SoH/RUL models). |
-| `refresh_sessions` | **Deferred** | User Authentication | Promote **only if** per-device refresh revocation or rotation replay detection becomes required. |
+| `schema_migrations` | **Active (`001` / runner)** | Foundation | Tracks applied numbered SQL migration files. |
+| `users` | **Active (`001` + `002`)** | User Authentication | User accounts, Argon2id password hash, `token_version`, `email_verified_at`, `password_changed_at`. |
+| `email_otp_codes` | **Active (`002`)** | User Authentication | Keyed HMAC-SHA256 digests of 6-digit OTPs for signup email verification and password reset, with attempt limits, expiry, and cooldown metadata. |
+| `refresh_sessions` | **Active (`002`)** | User Authentication | SHA-256 digests of 48-byte CSPRNG opaque refresh tokens supporting per-device session management, rotation, and replay detection. |
+| `batteries` | **Active (`001`)** | Battery Intelligence, Fleet Intelligence, Digital Twin / Second-Life / Circular foundations | Per-user EV battery/cell registry, specs, configurable EOL assumption, lifecycle status. |
+| `ingestion_jobs` | **Active (`001`)** | Battery Intelligence, Reports & Insights | Audit record for every one-battery CSV upload, SHA-256 dedupe hash, counters, and capped error details (`error_summary` JSONB). |
+| `battery_cycle_summaries` | **Active (`001`)** | Battery Intelligence, Fleet Intelligence, Digital Twin foundation | Cleaned per-cycle measurements (primary source for charts and future SoH/RUL models). |
 | `lifecycle_events` | **Deferred** | Digital Twin, Circular Optimizer | Append-only audit log of inspections, second-life transitions, recycling, and notes. |
 | `ingestion_row_errors` | **Deferred** | Battery Intelligence | Promote if error lists outgrow `ingestion_jobs.error_summary` JSONB (e.g., partial mode on very large CSVs). |
 | `battery_telemetry_points` | **Roadmap (Phase 2+)** | Battery Intelligence, Digital Twin | High-frequency step/timestamp rows (`V`, `I`, `T`, `SoC`, `Ah`). |
@@ -56,39 +64,93 @@ erDiagram
 
 ---
 
-## 3. Proposed Phase 1 Core PostgreSQL Tables
+## 3. Active PostgreSQL Tables (`001_init_core.sql` + `002_auth_email_and_sessions.sql`)
 
-> **Note:** Reference DDL only — **not executed** against `voltnexus_db`.
+> **Note:** Applied to `voltnexus_test_db` for automated tests. **Not yet applied to `voltnexus_db`.**
 
 ### `schema_migrations`
 
 ```sql
 CREATE TABLE schema_migrations (
-    version     VARCHAR(100) PRIMARY KEY, -- e.g., '001_init_core'
+    version     VARCHAR(100) PRIMARY KEY, -- e.g., '001_init_core', '002_auth_email_and_sessions'
     applied_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 ```
 
-### `users`
+### `users` *(after `001` + `002`)*
 
 ```sql
 CREATE TABLE users (
-    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    email           VARCHAR(320) NOT NULL,
-    password_hash   TEXT NOT NULL,
-    full_name       VARCHAR(120) NOT NULL CHECK (char_length(trim(full_name)) >= 1),
-    is_active       BOOLEAN NOT NULL DEFAULT TRUE,
-    token_version   INTEGER NOT NULL DEFAULT 0 CHECK (token_version >= 0),
-    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+    id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    email               VARCHAR(320) NOT NULL,
+    password_hash       TEXT NOT NULL,
+    full_name           VARCHAR(120) NOT NULL CHECK (char_length(trim(full_name)) >= 1),
+    is_active           BOOLEAN NOT NULL DEFAULT TRUE,
+    token_version       INTEGER NOT NULL DEFAULT 0 CHECK (token_version >= 0),
+    email_verified_at   TIMESTAMPTZ, -- Added in 002_auth_email_and_sessions.sql
+    password_changed_at TIMESTAMPTZ, -- Added in 002_auth_email_and_sessions.sql
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at          TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 -- Case-insensitive uniqueness (app also normalizes email to lower/trimmed)
 CREATE UNIQUE INDEX uq_users_email_lower ON users (lower(email));
 ```
 
-- **Why `token_version`?** Lets password changes or `logout-all` perform **global token revocation** immediately **without** adding a `refresh_sessions` table in Phase 1. Per-device session management and refresh-token replay detection are **deferred beyond MVP** (see [04_auth_architecture.md](./04_auth_architecture.md)).
+- **Why keep `token_version` alongside `refresh_sessions`?** Embedding `ver` in short-lived access JWTs lets `logout-all`, password resets, password changes, and refresh-token replay responses **immediately revoke already-issued access tokens** as well as all refresh sessions.
 - **No `role` column in Phase 1:** Admin functionality is deferred; add `role` in a later migration when admin features are actually built.
+
+### `email_otp_codes` *(added in `002_auth_email_and_sessions.sql`)*
+
+```sql
+CREATE TABLE email_otp_codes (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id         UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    purpose         VARCHAR(24) NOT NULL
+                    CHECK (purpose IN ('signup_verify', 'password_reset')),
+    -- Keyed HMAC-SHA256 hex digest using OTP_SECRET_KEY (never plaintext or raw SHA-256).
+    code_hmac       CHAR(64) NOT NULL,
+    attempts        INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    max_attempts    INTEGER NOT NULL DEFAULT 5 CHECK (max_attempts >= 1),
+    expires_at      TIMESTAMPTZ NOT NULL,
+    consumed_at     TIMESTAMPTZ,
+    invalidated_at  TIMESTAMPTZ,
+    last_sent_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CHECK (expires_at > created_at)
+);
+
+CREATE INDEX idx_email_otp_user_purpose_active
+    ON email_otp_codes (user_id, purpose, created_at DESC)
+    WHERE consumed_at IS NULL AND invalidated_at IS NULL;
+```
+
+- **Storage rule:** Plaintext 6-digit OTPs are never stored or logged. `code_hmac` is keyed with `OTP_SECRET_KEY` and bound to `user_id:purpose:otp_code`.
+- **Single-use & lockout:** Failed attempts increment and commit before returning `400`; hitting `max_attempts` sets `invalidated_at`. Successful verification/reset sets `consumed_at`. SMTP send failures also set `invalidated_at`.
+
+### `refresh_sessions` *(added in `002_auth_email_and_sessions.sql`)*
+
+```sql
+CREATE TABLE refresh_sessions (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id         UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    -- SHA-256 hex digest of a 48-byte CSPRNG opaque refresh token.
+    token_hash      CHAR(64) NOT NULL UNIQUE,
+    expires_at      TIMESTAMPTZ NOT NULL,
+    revoked_at      TIMESTAMPTZ,
+    replaced_by_id  UUID REFERENCES refresh_sessions(id) ON DELETE SET NULL,
+    user_agent      VARCHAR(255),
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CHECK (expires_at > created_at)
+);
+
+CREATE INDEX idx_refresh_sessions_user_active
+    ON refresh_sessions (user_id)
+    WHERE revoked_at IS NULL;
+```
+
+- **Rotation & replay detection:** Rotating a session inserts a new row, marks the old row with `revoked_at = now()` and `replaced_by_id = new_id` inside a `FOR UPDATE` transaction. Presenting an already-rotated token (`revoked_at IS NOT NULL AND replaced_by_id IS NOT NULL`) revokes all sessions for that user and increments `users.token_version`.
+- **Privacy note:** Raw refresh tokens and `token_hash` values are never returned in API responses (`GET /api/v1/auth/sessions` returns only `id`, timestamps, sanitized `user_agent`, and `is_current`).
 
 ### `batteries`
 
@@ -215,18 +277,16 @@ CREATE INDEX idx_cycle_summaries_battery_time
     WHERE recorded_at IS NOT NULL;
 ```
 
-- **Fix applied in this revision:** Split `chk_voltage_avg` into `chk_voltage_avg_min` and `chk_voltage_avg_max` so ordering is enforced even when only one bound (`min_voltage_v` or `max_voltage_v`) is provided.
 - **Note on `soh_observed_pct <= 125`:** Allows minor >100% fresh-cell variance observed in lab datasets without silently rejecting valid rows; validator warns above `105%`.
 
 ---
 
-## 4. Deferred & Roadmap Tables (NOT Created in Phase 1)
+## 4. Deferred & Roadmap Tables (NOT Created Yet)
 
 Add these via later numbered SQL migrations only when each capability enters active implementation:
 
 | Deferred Table | Planned Trigger to Introduce | Key Columns Summary |
 | --- | --- | --- |
-| `refresh_sessions` | If per-device refresh revocation or rotation replay detection becomes required | `id`, `user_id` FK, `token_hash` UNIQUE, `expires_at`, `revoked_at`, `replaced_by_id` |
 | `lifecycle_events` | Digital Twin / Circular Optimizer phase (full transition audit log) | `id`, `battery_id` FK, `recorded_by` FK, `event_type`, `from_status`, `to_status`, `event_time`, `summary`, `details` JSONB |
 | `ingestion_row_errors` | If partial ingestion is enabled or CSV error reports exceed JSONB comfort limits | `id` BIGINT, `ingestion_job_id` FK (`ON DELETE CASCADE`), `row_number`, `field_name`, `error_code`, `error_message`, `raw_value_snippet` |
 | `battery_telemetry_points` | When high-frequency time-series CSV ingestion is added | `id` BIGINT, `battery_id` FK, `ingestion_job_id` FK, `recorded_at`, `cycle_number`, `step_phase`, `voltage_v`, `current_a`, `temperature_c`, `soc_pct`, `capacity_ah` |
@@ -235,9 +295,10 @@ Add these via later numbered SQL migrations only when each capability enters act
 
 ---
 
-## 5. Planned Migration & Maintenance Workflow
+## 5. Migration & Maintenance Workflow
 
-- Store SQL files sequentially in `backend/migrations/` (e.g., `001_init_core.sql`).
-- Small Python runner using `psycopg 3`: reads sorted `.sql` files, skips versions already in `schema_migrations`, executes each pending migration inside a transaction, and records its `version`.
-- Use a shared `set_updated_at()` trigger on `users` and `batteries` so `updated_at` never goes stale.
+- SQL files live sequentially in `backend/migrations/` (`001_init_core.sql`, `002_auth_email_and_sessions.sql`).
+- `backend/migrations/migrate.py` uses `psycopg 3`, bootstraps `schema_migrations`, reads sorted `.sql` files, skips versions already applied, executes each pending migration inside a single transaction, and records its `version`.
+- `set_updated_at()` trigger keeps `users.updated_at` and `batteries.updated_at` current.
+- `--test` targets only `TEST_DB_NAME` (`voltnexus_test_db`) and refuses `voltnexus_db`.
 - Back up with `pg_dump` before applying destructive migrations once real data exists.

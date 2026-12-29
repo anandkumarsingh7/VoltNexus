@@ -179,6 +179,7 @@ def test_route_window_reset_restores_access():
     [
         ("AUTH_LOGIN_RATE_LIMIT", "0"),
         ("AUTH_SIGNUP_RATE_LIMIT", "0"),
+        ("AUTH_REFRESH_RATE_LIMIT", "0"),
         ("AUTH_RATE_LIMIT_WINDOW_SECONDS", "0"),
         ("AUTH_RATE_LIMIT_MAX_KEYS", "0"),
         ("TRUSTED_PROXY_COUNT", "-1"),

@@ -166,8 +166,14 @@ def test_health_liveness_stays_200_phase_0_when_not_ready():
         db_name="voltnexus_prod_secret_db",
         db_host="internal-pg.secret.local",
         jwt_secret_key="x" * 40,
+        otp_secret_key="o" * 40,
         cookie_secure=True,
         cors_origins=("https://app.example.com",),
+        email_provider="smtp",
+        smtp_host="smtp-relay.example.com",
+        smtp_username="example_smtp_user",
+        smtp_password="example_smtp_password",
+        smtp_from_email="noreply@example.com",
     )
     client = TestClient(create_app(prod_settings, manage_pool=False))
     with patch("app.routers.health.check_readiness", return_value=False):
@@ -218,7 +224,7 @@ def test_live_connected_to_exact_test_db(test_db_conn: psycopg.Connection, test_
     assert actual_db != "voltnexus_db"
 
 
-def test_live_migrations_idempotent_and_exact_five_tables(test_db_conn: psycopg.Connection):
+def test_live_migrations_idempotent_and_exact_phase1_tables(test_db_conn: psycopg.Connection):
     # Re-running apply_migrations must apply nothing new.
     assert apply_migrations(test_db_conn) == []
 
@@ -236,11 +242,12 @@ def test_live_migrations_idempotent_and_exact_five_tables(test_db_conn: psycopg.
         "batteries",
         "ingestion_jobs",
         "battery_cycle_summaries",
+        "email_otp_codes",
+        "refresh_sessions",
     }
     assert tables == expected
 
     deferred = {
-        "refresh_sessions",
         "lifecycle_events",
         "ingestion_row_errors",
         "battery_telemetry_points",
@@ -249,7 +256,7 @@ def test_live_migrations_idempotent_and_exact_five_tables(test_db_conn: psycopg.
     }
     assert tables.isdisjoint(deferred)
 
-    # Confirm no role column on users in Phase 1.
+    # Confirm no role column on users and new auth columns exist.
     with test_db_conn.cursor() as cur:
         cur.execute(
             "SELECT column_name FROM information_schema.columns "
@@ -257,7 +264,7 @@ def test_live_migrations_idempotent_and_exact_five_tables(test_db_conn: psycopg.
         )
         user_cols = {row[0] for row in cur.fetchall()}
     assert "role" not in user_cols
-    assert "token_version" in user_cols
+    assert {"token_version", "email_verified_at", "password_changed_at"} <= user_cols
 
 
 def test_live_users_constraints_and_updated_at_trigger(test_db_conn: psycopg.Connection):

@@ -16,15 +16,49 @@ from app.core.security import (
     REFRESH_COOKIE_NAME,
     REFRESH_COOKIE_PATH,
     create_access_token,
-    create_refresh_token,
     hash_password,
+    hash_refresh_token,
 )
 from app.db import connect, get_db, verify_connected_database
 from app.main import create_app
 
 TEST_ORIGIN = "http://127.0.0.1:5173"
 TEST_JWT_SECRET = "test-only-signing-secret-minimum-32-chars-ok"
+TEST_OTP_SECRET = "test-only-otp-hmac-secret-minimum-32-chars-ok"
 VALID_PASSWORD = "StrongVoltPassword1!"
+
+
+class InMemoryEmailSender:
+    """Test-only EmailSender capturing sent OTP emails in memory."""
+
+    def __init__(self) -> None:
+        self.messages: list[dict] = []
+
+    def send_otp_email(
+        self,
+        *,
+        to_email: str,
+        full_name: str,
+        otp_code: str,
+        purpose: str,
+        ttl_minutes: int,
+    ) -> None:
+        self.messages.append(
+            {
+                "to_email": to_email,
+                "full_name": full_name,
+                "otp_code": otp_code,
+                "purpose": purpose,
+                "ttl_minutes": ttl_minutes,
+            }
+        )
+
+    def latest_code(self, email: str, purpose: str) -> str:
+        matches = [
+            m for m in self.messages if m["to_email"] == email.strip().lower() and m["purpose"] == purpose
+        ]
+        assert matches, f"No OTP email captured for {email} ({purpose})"
+        return matches[-1]["otp_code"]
 
 
 def _build_auth_settings(base: Settings, **overrides) -> Settings:
@@ -37,6 +71,7 @@ def _build_auth_settings(base: Settings, **overrides) -> Settings:
         "app_env": "test",
         "test_db_name": base.test_db_name,
         "jwt_secret_key": TEST_JWT_SECRET,
+        "otp_secret_key": TEST_OTP_SECRET,
         "jwt_algorithm": "HS256",
         "access_token_ttl_minutes": 15,
         "refresh_token_ttl_days": 7,
@@ -49,28 +84,30 @@ def _build_auth_settings(base: Settings, **overrides) -> Settings:
 
 @pytest.fixture
 def auth_ctx(migrated_test_db: Settings):
-    """Provide (client, conn, settings) inside a force-rolled-back voltnexus_test_db txn."""
+    """Provide (client, conn, settings, email_sender) in a force-rolled-back test_db txn."""
     expected_db = assert_safe_test_db_name(migrated_test_db.test_db_name)
     auth_settings = _build_auth_settings(migrated_test_db)
+    sender = InMemoryEmailSender()
 
     conn: psycopg.Connection = connect(auth_settings)
     try:
         verify_connected_database(conn, expected_db, forbid_dev_db=True)
         with conn.transaction(force_rollback=True):
-            app = create_app(auth_settings, manage_pool=False)
+            app = create_app(auth_settings, manage_pool=False, email_sender=sender)
 
             def _override_get_db():
                 yield conn
 
             app.dependency_overrides[get_db] = _override_get_db
             client = TestClient(app, raise_server_exceptions=False)
-            yield client, conn, auth_settings
+            yield client, conn, auth_settings, sender
     finally:
         conn.close()
 
 
-def _signup_and_login(
+def _signup_verify_and_login(
     client: TestClient,
+    sender: InMemoryEmailSender,
     *,
     email: str = "driver@example.com",
     password: str = VALID_PASSWORD,
@@ -81,6 +118,12 @@ def _signup_and_login(
         json={"email": email, "password": password, "full_name": full_name},
     )
     assert signup_resp.status_code == 201
+    code = sender.latest_code(email, "signup_verify")
+    verify_resp = client.post(
+        "/api/v1/auth/verify-email",
+        json={"email": email, "code": code},
+    )
+    assert verify_resp.status_code == 200
     login_resp = client.post(
         "/api/v1/auth/login",
         json={"email": email, "password": password},
@@ -90,7 +133,7 @@ def _signup_and_login(
 
 
 def test_auth_tests_strictly_target_voltnexus_test_db(auth_ctx):
-    _client, conn, _settings = auth_ctx
+    _client, conn, _settings, _sender = auth_ctx
     with conn.cursor() as cur:
         cur.execute("SELECT current_database()")
         actual = cur.fetchone()[0]
@@ -98,8 +141,8 @@ def test_auth_tests_strictly_target_voltnexus_test_db(auth_ctx):
     assert actual != "voltnexus_db"
 
 
-def test_signup_normalizes_email_hashes_password_and_ignores_role(auth_ctx):
-    client, conn, _settings = auth_ctx
+def test_signup_normalizes_email_hashes_password_ignores_role_and_stores_otp_hmac(auth_ctx):
+    client, conn, _settings, sender = auth_ctx
     resp = client.post(
         "/api/v1/auth/signup",
         json={
@@ -112,26 +155,32 @@ def test_signup_normalizes_email_hashes_password_and_ignores_role(auth_ctx):
     assert resp.status_code == 201
     body = resp.json()
     assert body["email"] == "asha.patel@example.com"
-    assert body["full_name"] == "Asha Patel"
-    assert "password_hash" not in body
-    assert "token_version" not in body
-    assert "role" not in body
+    assert body["verification_required"] is True
+    assert "access_token" not in body
+
+    code = sender.latest_code("asha.patel@example.com", "signup_verify")
+    assert code not in resp.text
 
     with conn.cursor() as cur:
-        cur.execute("SELECT password_hash, token_version FROM users WHERE id = %s", (body["id"],))
-        stored_hash, token_version = cur.fetchone()
-    assert stored_hash.startswith("$argon2id$")
-    assert stored_hash != VALID_PASSWORD
-    assert token_version == 0
+        cur.execute(
+            "SELECT id, password_hash, token_version, email_verified_at "
+            "FROM users WHERE email = 'asha.patel@example.com'"
+        )
+        user_id, stored_hash, token_version, verified_at = cur.fetchone()
+        assert stored_hash.startswith("$argon2id$")
+        assert stored_hash != VALID_PASSWORD
+        assert token_version == 0
+        assert verified_at is None
+
+        cur.execute("SELECT code_hmac FROM email_otp_codes WHERE user_id = %s", (user_id,))
+        stored_hmac = cur.fetchone()[0]
+        assert len(stored_hmac) == 64
+        assert code not in stored_hmac
 
 
-def test_signup_rejects_duplicate_email_case_insensitively(auth_ctx):
-    client, _conn, _settings = auth_ctx
-    first = client.post(
-        "/api/v1/auth/signup",
-        json={"email": "dup@example.com", "password": VALID_PASSWORD, "full_name": "One"},
-    )
-    assert first.status_code == 201
+def test_signup_duplicate_verified_returns_409(auth_ctx):
+    client, _conn, _settings, sender = auth_ctx
+    _signup_verify_and_login(client, sender, email="dup@example.com")
 
     second = client.post(
         "/api/v1/auth/signup",
@@ -154,21 +203,27 @@ def test_signup_rejects_duplicate_email_case_insensitively(auth_ctx):
     ],
 )
 def test_signup_validation_rejects_invalid_inputs(auth_ctx, payload: dict):
-    client, _conn, _settings = auth_ctx
+    client, _conn, _settings, _sender = auth_ctx
     resp = client.post("/api/v1/auth/signup", json=payload)
     assert resp.status_code == 422
     assert resp.json()["error"]["code"] == "validation_error"
 
 
-def test_login_issues_bearer_jwt_and_httponly_refresh_cookie(auth_ctx):
-    client, _conn, _settings = auth_ctx
-    _signup, login = _signup_and_login(client)
+def test_login_issues_bearer_jwt_and_opaque_httponly_refresh_cookie(auth_ctx):
+    client, conn, _settings, sender = auth_ctx
+    _signup, login = _signup_verify_and_login(client, sender)
     body = login.json()
 
     assert body["token_type"] == "bearer"
     assert body["expires_in"] == 15 * 60
     assert body["access_token"]
+    assert body["user"]["email_verified"] is True
     assert "password_hash" not in body["user"]
+
+    raw_refresh = login.cookies.get(REFRESH_COOKIE_NAME)
+    assert raw_refresh
+    # Opaque token, NOT a JWT
+    assert raw_refresh.count(".") != 2
 
     set_cookie = login.headers.get("set-cookie", "")
     assert f"{REFRESH_COOKIE_NAME}=" in set_cookie
@@ -176,17 +231,22 @@ def test_login_issues_bearer_jwt_and_httponly_refresh_cookie(auth_ctx):
     assert f"Path={REFRESH_COOKIE_PATH}" in set_cookie
     assert "SameSite=lax" in set_cookie
 
-
-def test_login_uses_generic_error_for_unknown_wrong_and_inactive(auth_ctx):
-    client, conn, _settings = auth_ctx
-    client.post(
-        "/api/v1/auth/signup",
-        json={"email": "active@example.com", "password": VALID_PASSWORD, "full_name": "Active"},
-    )
+    # Stored only as SHA-256 hash
     with conn.cursor() as cur:
         cur.execute(
-            "INSERT INTO users (email, password_hash, full_name, is_active) "
-            "VALUES ('inactive@example.com', %s, 'Inactive', FALSE)",
+            "SELECT token_hash FROM refresh_sessions WHERE token_hash = %s",
+            (hash_refresh_token(raw_refresh),),
+        )
+        assert cur.fetchone() is not None
+
+
+def test_login_uses_generic_error_for_unknown_wrong_and_inactive(auth_ctx):
+    client, conn, _settings, sender = auth_ctx
+    _signup_verify_and_login(client, sender, email="active@example.com")
+    with conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO users (email, password_hash, full_name, is_active, email_verified_at) "
+            "VALUES ('inactive@example.com', %s, 'Inactive', FALSE, now())",
             (hash_password(VALID_PASSWORD),),
         )
 
@@ -209,30 +269,26 @@ def test_login_uses_generic_error_for_unknown_wrong_and_inactive(auth_ctx):
         assert resp.json()["error"]["message"] == "Invalid email or password."
 
 
-def test_me_requires_valid_access_token_and_rejects_refresh_token(auth_ctx):
-    client, conn, settings = auth_ctx
-    signup, login = _signup_and_login(client)
-    user_id = signup.json()["id"]
+def test_me_requires_valid_verified_access_token_and_rejects_refresh_token(auth_ctx):
+    client, conn, settings, sender = auth_ctx
+    _signup, login = _signup_verify_and_login(client, sender)
+    user_id = login.json()["user"]["id"]
     access_token = login.json()["access_token"]
     refresh_token = login.cookies.get(REFRESH_COOKIE_NAME)
 
-    # Valid access token
     ok_resp = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {access_token}"})
     assert ok_resp.status_code == 200
     assert ok_resp.json()["email"] == "driver@example.com"
+    assert ok_resp.json()["email_verified"] is True
     assert "password_hash" not in ok_resp.json()
 
-    # Missing / malformed header
     assert client.get("/api/v1/auth/me").status_code == 401
     assert client.get("/api/v1/auth/me", headers={"Authorization": "Basic abc"}).status_code == 401
-
-    # Refresh token rejected as Bearer access token
     assert (
         client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {refresh_token}"}).status_code
         == 401
     )
 
-    # Expired access token rejected
     expired = jwt.encode(
         {
             "sub": user_id,
@@ -247,7 +303,6 @@ def test_me_requires_valid_access_token_and_rejects_refresh_token(auth_ctx):
     )
     assert client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {expired}"}).status_code == 401
 
-    # Access token missing 'ver' claim rejected
     missing_ver = jwt.encode(
         {
             "sub": user_id,
@@ -264,37 +319,28 @@ def test_me_requires_valid_access_token_and_rejects_refresh_token(auth_ctx):
         == 401
     )
 
-    # Deactivated user rejected
+    # Unverified user blocked with 403 even with a valid access token
     with conn.cursor() as cur:
-        cur.execute("UPDATE users SET is_active = FALSE WHERE id = %s", (user_id,))
+        cur.execute("UPDATE users SET email_verified_at = NULL WHERE id = %s", (user_id,))
+    assert client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {access_token}"}).status_code == 403
+
+    # Deactivated user blocked with 401
+    with conn.cursor() as cur:
+        cur.execute(
+            "UPDATE users SET email_verified_at = now(), is_active = FALSE WHERE id = %s",
+            (user_id,),
+        )
     assert client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {access_token}"}).status_code == 401
 
 
-def test_refresh_enforces_csrf_origin_and_token_type(auth_ctx):
-    client, _conn, settings = auth_ctx
-    signup, login = _signup_and_login(client)
-    user_id = signup.json()["id"]
-    refresh_cookie = login.cookies.get(REFRESH_COOKIE_NAME)
+def test_refresh_enforces_csrf_origin_and_rotates_token(auth_ctx):
+    client, _conn, settings, sender = auth_ctx
+    _signup, login = _signup_verify_and_login(client, sender)
+    user_id = login.json()["user"]["id"]
     access_token, _ = create_access_token(user_id, 0, settings)
 
-    # Valid Origin + CSRF header
-    ok_resp = client.post(
-        "/api/v1/auth/refresh",
-        headers={CSRF_HEADER_NAME: CSRF_HEADER_VALUE, "Origin": TEST_ORIGIN},
-    )
-    assert ok_resp.status_code == 200
-    assert ok_resp.json()["access_token"]
-
-    # Valid Referer origin fallback when Origin is absent
-    referer_ok = client.post(
-        "/api/v1/auth/refresh",
-        headers={CSRF_HEADER_NAME: CSRF_HEADER_VALUE, "Referer": f"{TEST_ORIGIN}/dashboard"},
-    )
-    assert referer_ok.status_code == 200
-
-    # Missing CSRF header
+    # CSRF checks
     assert client.post("/api/v1/auth/refresh", headers={"Origin": TEST_ORIGIN}).status_code == 403
-    # Wrong CSRF header value
     assert (
         client.post(
             "/api/v1/auth/refresh",
@@ -302,7 +348,6 @@ def test_refresh_enforces_csrf_origin_and_token_type(auth_ctx):
         ).status_code
         == 403
     )
-    # Disallowed Origin
     assert (
         client.post(
             "/api/v1/auth/refresh",
@@ -310,7 +355,6 @@ def test_refresh_enforces_csrf_origin_and_token_type(auth_ctx):
         ).status_code
         == 403
     )
-    # Spoofed Referer query string
     assert (
         client.post(
             "/api/v1/auth/refresh",
@@ -321,7 +365,6 @@ def test_refresh_enforces_csrf_origin_and_token_type(auth_ctx):
         ).status_code
         == 403
     )
-    # Missing both Origin and Referer
     assert (
         client.post(
             "/api/v1/auth/refresh",
@@ -330,7 +373,24 @@ def test_refresh_enforces_csrf_origin_and_token_type(auth_ctx):
         == 403
     )
 
-    # Access token placed inside refresh cookie must fail
+    # Valid Origin + CSRF header rotates cookie
+    old_cookie = login.cookies.get(REFRESH_COOKIE_NAME)
+    ok_resp = client.post(
+        "/api/v1/auth/refresh",
+        headers={CSRF_HEADER_NAME: CSRF_HEADER_VALUE, "Origin": TEST_ORIGIN},
+    )
+    assert ok_resp.status_code == 200
+    rotated_cookie = ok_resp.cookies.get(REFRESH_COOKIE_NAME)
+    assert rotated_cookie and rotated_cookie != old_cookie
+
+    # Valid Referer origin fallback when Origin is absent
+    referer_ok = client.post(
+        "/api/v1/auth/refresh",
+        headers={CSRF_HEADER_NAME: CSRF_HEADER_VALUE, "Referer": f"{TEST_ORIGIN}/dashboard"},
+    )
+    assert referer_ok.status_code == 200
+
+    # Access JWT placed inside refresh cookie must fail
     client.cookies.set(REFRESH_COOKIE_NAME, access_token, path=REFRESH_COOKIE_PATH)
     bad_type = client.post(
         "/api/v1/auth/refresh",
@@ -338,20 +398,10 @@ def test_refresh_enforces_csrf_origin_and_token_type(auth_ctx):
     )
     assert bad_type.status_code == 401
 
-    # Restore valid cookie to confirm cookie was indeed the cause
-    client.cookies.set(REFRESH_COOKIE_NAME, refresh_cookie, path=REFRESH_COOKIE_PATH)
-    assert (
-        client.post(
-            "/api/v1/auth/refresh",
-            headers={CSRF_HEADER_NAME: CSRF_HEADER_VALUE, "Origin": TEST_ORIGIN},
-        ).status_code
-        == 200
-    )
-
 
 def test_logout_clears_cookie_and_enforces_csrf(auth_ctx):
-    client, _conn, _settings = auth_ctx
-    _signup_and_login(client)
+    client, _conn, _settings, sender = auth_ctx
+    _signup_verify_and_login(client, sender)
 
     assert client.post("/api/v1/auth/logout", headers={"Origin": TEST_ORIGIN}).status_code == 403
 
@@ -366,13 +416,12 @@ def test_logout_clears_cookie_and_enforces_csrf(auth_ctx):
 
 
 def test_logout_all_immediately_revokes_prior_access_and_refresh_tokens(auth_ctx):
-    client, conn, settings = auth_ctx
-    signup, login = _signup_and_login(client)
-    user_id = signup.json()["id"]
+    client, conn, settings, sender = auth_ctx
+    _signup, login = _signup_verify_and_login(client, sender)
+    user_id = login.json()["user"]["id"]
     old_access = login.json()["access_token"]
     old_refresh = login.cookies.get(REFRESH_COOKIE_NAME)
 
-    # Confirm the issued access token works before logout-all
     assert (
         client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {old_access}"}).status_code
         == 200
@@ -388,34 +437,34 @@ def test_logout_all_immediately_revokes_prior_access_and_refresh_tokens(auth_ctx
     with conn.cursor() as cur:
         cur.execute("SELECT token_version FROM users WHERE id = %s", (user_id,))
         assert cur.fetchone()[0] == 1
+        cur.execute(
+            "SELECT count(*) FROM refresh_sessions WHERE user_id = %s AND revoked_at IS NULL",
+            (user_id,),
+        )
+        assert cur.fetchone()[0] == 0
 
-    # Prior access token is rejected immediately after logout-all
+    # Prior access token rejected immediately
     assert (
         client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {old_access}"}).status_code
         == 401
     )
 
-    # Prior refresh cookie is also globally rejected
+    # Prior refresh cookie rejected
     client.cookies.set(REFRESH_COOKIE_NAME, old_refresh, path=REFRESH_COOKIE_PATH)
-    refresh_resp = client.post(
-        "/api/v1/auth/refresh",
-        headers={CSRF_HEADER_NAME: CSRF_HEADER_VALUE, "Origin": TEST_ORIGIN},
+    assert (
+        client.post(
+            "/api/v1/auth/refresh",
+            headers={CSRF_HEADER_NAME: CSRF_HEADER_VALUE, "Origin": TEST_ORIGIN},
+        ).status_code
+        == 401
     )
-    assert refresh_resp.status_code == 401
 
-    # Fresh access and refresh tokens minted with new token_version work
+    # Fresh access token minted with new token_version works
     new_access, _ = create_access_token(user_id, 1, settings)
     assert (
         client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {new_access}"}).status_code
         == 200
     )
-    new_refresh = create_refresh_token(user_id, 1, settings)
-    client.cookies.set(REFRESH_COOKIE_NAME, new_refresh, path=REFRESH_COOKIE_PATH)
-    ok_resp = client.post(
-        "/api/v1/auth/refresh",
-        headers={CSRF_HEADER_NAME: CSRF_HEADER_VALUE, "Origin": TEST_ORIGIN},
-    )
-    assert ok_resp.status_code == 200
 
 
 def test_missing_jwt_secret_fails_safely_without_leaking_internals(migrated_test_db: Settings):

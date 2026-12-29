@@ -6,6 +6,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import Settings, get_settings
+from app.core.email import EmailSender, build_email_sender
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging
 from app.core.rate_limit import SlidingWindowRateLimiter
@@ -18,6 +19,7 @@ def create_app(
     settings: Settings | None = None,
     *,
     manage_pool: bool = True,
+    email_sender: EmailSender | None = None,
 ) -> FastAPI:
     configure_logging()
     app_settings = settings if settings is not None else get_settings()
@@ -43,15 +45,50 @@ def create_app(
     )
 
     application.state.settings = app_settings
+    application.state.email_sender = (
+        email_sender if email_sender is not None else build_email_sender(app_settings)
+    )
+    window = app_settings.auth_rate_limit_window_seconds
+    max_keys = app_settings.auth_rate_limit_max_keys
     application.state.login_rate_limiter = SlidingWindowRateLimiter(
         max_requests=app_settings.auth_login_rate_limit,
-        window_seconds=app_settings.auth_rate_limit_window_seconds,
-        max_keys=app_settings.auth_rate_limit_max_keys,
+        window_seconds=window,
+        max_keys=max_keys,
     )
     application.state.signup_rate_limiter = SlidingWindowRateLimiter(
         max_requests=app_settings.auth_signup_rate_limit,
-        window_seconds=app_settings.auth_rate_limit_window_seconds,
-        max_keys=app_settings.auth_rate_limit_max_keys,
+        window_seconds=window,
+        max_keys=max_keys,
+    )
+    application.state.otp_rate_limiter = SlidingWindowRateLimiter(
+        max_requests=app_settings.auth_otp_rate_limit,
+        window_seconds=window,
+        max_keys=max_keys,
+    )
+    application.state.resend_rate_limiter = SlidingWindowRateLimiter(
+        max_requests=app_settings.auth_resend_rate_limit,
+        window_seconds=window,
+        max_keys=max_keys,
+    )
+    application.state.forgot_password_rate_limiter = SlidingWindowRateLimiter(
+        max_requests=app_settings.auth_forgot_password_rate_limit,
+        window_seconds=window,
+        max_keys=max_keys,
+    )
+    application.state.reset_password_rate_limiter = SlidingWindowRateLimiter(
+        max_requests=app_settings.auth_reset_password_rate_limit,
+        window_seconds=window,
+        max_keys=max_keys,
+    )
+    application.state.change_password_rate_limiter = SlidingWindowRateLimiter(
+        max_requests=app_settings.auth_change_password_rate_limit,
+        window_seconds=window,
+        max_keys=max_keys,
+    )
+    application.state.refresh_rate_limiter = SlidingWindowRateLimiter(
+        max_requests=app_settings.auth_refresh_rate_limit,
+        window_seconds=window,
+        max_keys=max_keys,
     )
 
     application.add_middleware(
