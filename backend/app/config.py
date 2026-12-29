@@ -111,6 +111,10 @@ class Settings:
     cors_origins: tuple[str, ...] = DEFAULT_CORS_ORIGINS
     max_upload_mb: int = 10
     max_upload_rows: int = 100000
+    db_pool_min_size: int = 1
+    db_pool_max_size: int = 10
+    db_pool_timeout_seconds: int = 5
+    db_connect_timeout_seconds: int = 5
 
     @property
     def credentials_configured(self) -> bool:
@@ -180,6 +184,14 @@ class Settings:
             raise RuntimeError("MAX_UPLOAD_MB must be >= 1.")
         if self.max_upload_rows < 1:
             raise RuntimeError("MAX_UPLOAD_ROWS must be >= 1.")
+        if self.db_pool_min_size < 1:
+            raise RuntimeError("DB_POOL_MIN_SIZE must be >= 1.")
+        if self.db_pool_max_size < self.db_pool_min_size:
+            raise RuntimeError("DB_POOL_MAX_SIZE must be >= DB_POOL_MIN_SIZE.")
+        if self.db_pool_timeout_seconds < 1:
+            raise RuntimeError("DB_POOL_TIMEOUT_SECONDS must be >= 1.")
+        if self.db_connect_timeout_seconds < 1:
+            raise RuntimeError("DB_CONNECT_TIMEOUT_SECONDS must be >= 1.")
         if "*" in self.cors_origins:
             raise RuntimeError("CORS_ORIGINS must not contain '*' when credentials are enabled.")
         assert_safe_test_db_name(self.test_db_name)
@@ -220,6 +232,28 @@ def get_settings(*, load_env: bool = True) -> Settings:
         os.getenv("MAX_UPLOAD_ROWS", "100000"),
         minimum=1,
     )
+    pool_min_size = _parse_int(
+        "DB_POOL_MIN_SIZE",
+        os.getenv("DB_POOL_MIN_SIZE", "1"),
+        minimum=1,
+    )
+    pool_max_size = _parse_int(
+        "DB_POOL_MAX_SIZE",
+        os.getenv("DB_POOL_MAX_SIZE", "10"),
+        minimum=1,
+    )
+    if pool_max_size < pool_min_size:
+        raise RuntimeError("DB_POOL_MAX_SIZE must be >= DB_POOL_MIN_SIZE.")
+    pool_timeout_seconds = _parse_int(
+        "DB_POOL_TIMEOUT_SECONDS",
+        os.getenv("DB_POOL_TIMEOUT_SECONDS", "5"),
+        minimum=1,
+    )
+    connect_timeout_seconds = _parse_int(
+        "DB_CONNECT_TIMEOUT_SECONDS",
+        os.getenv("DB_CONNECT_TIMEOUT_SECONDS", "5"),
+        minimum=1,
+    )
     cookie_secure = _parse_bool("COOKIE_SECURE", os.getenv("COOKIE_SECURE", "false"))
     cors_raw = os.getenv("CORS_ORIGINS", ",".join(DEFAULT_CORS_ORIGINS))
     cors_origins = _parse_cors_origins(cors_raw)
@@ -252,4 +286,8 @@ def get_settings(*, load_env: bool = True) -> Settings:
         cors_origins=cors_origins,
         max_upload_mb=max_upload_mb,
         max_upload_rows=max_upload_rows,
+        db_pool_min_size=pool_min_size,
+        db_pool_max_size=pool_max_size,
+        db_pool_timeout_seconds=pool_timeout_seconds,
+        db_connect_timeout_seconds=connect_timeout_seconds,
     )
