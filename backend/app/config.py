@@ -115,6 +115,11 @@ class Settings:
     db_pool_max_size: int = 10
     db_pool_timeout_seconds: int = 5
     db_connect_timeout_seconds: int = 5
+    auth_login_rate_limit: int = 10
+    auth_signup_rate_limit: int = 5
+    auth_rate_limit_window_seconds: int = 900
+    auth_rate_limit_max_keys: int = 10000
+    trusted_proxy_count: int = 0
 
     @property
     def credentials_configured(self) -> bool:
@@ -192,6 +197,16 @@ class Settings:
             raise RuntimeError("DB_POOL_TIMEOUT_SECONDS must be >= 1.")
         if self.db_connect_timeout_seconds < 1:
             raise RuntimeError("DB_CONNECT_TIMEOUT_SECONDS must be >= 1.")
+        if self.auth_login_rate_limit < 1:
+            raise RuntimeError("AUTH_LOGIN_RATE_LIMIT must be >= 1.")
+        if self.auth_signup_rate_limit < 1:
+            raise RuntimeError("AUTH_SIGNUP_RATE_LIMIT must be >= 1.")
+        if self.auth_rate_limit_window_seconds < 1:
+            raise RuntimeError("AUTH_RATE_LIMIT_WINDOW_SECONDS must be >= 1.")
+        if self.auth_rate_limit_max_keys < 1:
+            raise RuntimeError("AUTH_RATE_LIMIT_MAX_KEYS must be >= 1.")
+        if self.trusted_proxy_count < 0:
+            raise RuntimeError("TRUSTED_PROXY_COUNT must be >= 0.")
         if "*" in self.cors_origins:
             raise RuntimeError("CORS_ORIGINS must not contain '*' when credentials are enabled.")
         assert_safe_test_db_name(self.test_db_name)
@@ -254,6 +269,31 @@ def get_settings(*, load_env: bool = True) -> Settings:
         os.getenv("DB_CONNECT_TIMEOUT_SECONDS", "5"),
         minimum=1,
     )
+    login_rate_limit = _parse_int(
+        "AUTH_LOGIN_RATE_LIMIT",
+        os.getenv("AUTH_LOGIN_RATE_LIMIT", "10"),
+        minimum=1,
+    )
+    signup_rate_limit = _parse_int(
+        "AUTH_SIGNUP_RATE_LIMIT",
+        os.getenv("AUTH_SIGNUP_RATE_LIMIT", "5"),
+        minimum=1,
+    )
+    rate_limit_window_seconds = _parse_int(
+        "AUTH_RATE_LIMIT_WINDOW_SECONDS",
+        os.getenv("AUTH_RATE_LIMIT_WINDOW_SECONDS", "900"),
+        minimum=1,
+    )
+    rate_limit_max_keys = _parse_int(
+        "AUTH_RATE_LIMIT_MAX_KEYS",
+        os.getenv("AUTH_RATE_LIMIT_MAX_KEYS", "10000"),
+        minimum=1,
+    )
+    trusted_proxy_count = _parse_int(
+        "TRUSTED_PROXY_COUNT",
+        os.getenv("TRUSTED_PROXY_COUNT", "0"),
+        minimum=0,
+    )
     cookie_secure = _parse_bool("COOKIE_SECURE", os.getenv("COOKIE_SECURE", "false"))
     cors_raw = os.getenv("CORS_ORIGINS", ",".join(DEFAULT_CORS_ORIGINS))
     cors_origins = _parse_cors_origins(cors_raw)
@@ -290,4 +330,9 @@ def get_settings(*, load_env: bool = True) -> Settings:
         db_pool_max_size=pool_max_size,
         db_pool_timeout_seconds=pool_timeout_seconds,
         db_connect_timeout_seconds=connect_timeout_seconds,
+        auth_login_rate_limit=login_rate_limit,
+        auth_signup_rate_limit=signup_rate_limit,
+        auth_rate_limit_window_seconds=rate_limit_window_seconds,
+        auth_rate_limit_max_keys=rate_limit_max_keys,
+        trusted_proxy_count=trusted_proxy_count,
     )

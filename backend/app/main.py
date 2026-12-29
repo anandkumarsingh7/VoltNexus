@@ -8,7 +8,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import Settings, get_settings
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging
+from app.core.rate_limit import SlidingWindowRateLimiter
 from app.db import close_pool, init_pool
+from app.routers.auth import router as auth_router
 from app.routers.health import build_health_payload, build_health_router
 
 
@@ -40,6 +42,18 @@ def create_app(
         lifespan=lifespan,
     )
 
+    application.state.settings = app_settings
+    application.state.login_rate_limiter = SlidingWindowRateLimiter(
+        max_requests=app_settings.auth_login_rate_limit,
+        window_seconds=app_settings.auth_rate_limit_window_seconds,
+        max_keys=app_settings.auth_rate_limit_max_keys,
+    )
+    application.state.signup_rate_limiter = SlidingWindowRateLimiter(
+        max_requests=app_settings.auth_signup_rate_limit,
+        window_seconds=app_settings.auth_rate_limit_window_seconds,
+        max_keys=app_settings.auth_rate_limit_max_keys,
+    )
+
     application.add_middleware(
         CORSMiddleware,
         allow_origins=list(app_settings.cors_origins),
@@ -50,6 +64,7 @@ def create_app(
 
     register_exception_handlers(application)
     application.include_router(build_health_router(settings))
+    application.include_router(auth_router)
 
     return application
 
