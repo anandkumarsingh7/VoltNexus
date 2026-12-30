@@ -18,11 +18,8 @@ import RecentActivityCard from '../components/RecentActivityCard.jsx'
 import StatusPill from '../components/StatusPill.jsx'
 import { computeDemoSummary, DEFAULT_EOL_ASSUMPTION_PCT } from '../data/demoData.js'
 import { ROADMAP_MODULES } from '../data/roadmap.js'
-
-function formatCheckedTime(date) {
-  if (!date) return 'Not checked yet'
-  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-}
+import { useDocumentMeta } from '../hooks/useDocumentMeta.js'
+import { formatTimeIN } from '../utils/formatters.js'
 
 function livenessBadge(liveness, loading) {
   if (loading) return { label: 'Checking…', tone: 'neutral' }
@@ -37,28 +34,48 @@ function readinessBadge(readiness, loading) {
   return { label: 'Unreachable', tone: 'error' }
 }
 
-export default function DashboardPage({ health }) {
+export default function DashboardPage({ health, demoMode = false }) {
   const { loading, liveness, readiness, checkedAt, refresh } = health
   const liveTone = livenessBadge(liveness, loading)
   const readyTone = readinessBadge(readiness, loading)
   const summary = useMemo(() => computeDemoSummary(), [])
 
+  useDocumentMeta(
+    demoMode ? 'Interactive Demo' : 'Dashboard Preview',
+    'VoltNexus EV battery fleet dashboard preview with clearly labelled sample data and live /health and /health/ready probes.',
+  )
+
   return (
     <div className="space-y-6">
       <PageHeader
-        eyebrow="Phase 2 · Milestone 2"
+        eyebrow={demoMode ? 'Interactive Demo · Sample Data Only' : 'Workspace Preview · Auth UI Step 2C'}
         title="EV Battery Intelligence Dashboard"
-        description="Unified lifecycle health overview combining live backend status probes with an illustrative demo EV fleet preview."
+        description={
+          demoMode
+            ? 'Public Tech Expo and evaluator walkthrough using 12 illustrative demo assets alongside live backend health probes.'
+            : 'Unified lifecycle health overview combining live backend status probes with an illustrative demo EV fleet preview. Protected login gating arrives in Step 2C.'
+        }
         actions={
-          <button
-            type="button"
-            onClick={refresh}
-            disabled={loading}
-            className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2 text-sm font-medium text-slate-100 transition-colors hover:border-emerald-500/50 hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-emerald-400 disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            <RefreshIcon className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-            <span>{loading ? 'Checking…' : 'Refresh status'}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {demoMode ? (
+              <Link
+                to="/signup"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-sm font-semibold text-slate-950 transition-colors hover:bg-emerald-400 focus-visible:outline-2 focus-visible:outline-emerald-400"
+              >
+                <span>Get Started</span>
+                <ArrowRightIcon className="h-4 w-4" />
+              </Link>
+            ) : null}
+            <button
+              type="button"
+              onClick={refresh}
+              disabled={loading}
+              className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2 text-sm font-medium text-slate-100 transition-colors hover:border-emerald-500/50 hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-emerald-400 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <RefreshIcon className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+              <span>{loading ? 'Checking…' : 'Refresh status'}</span>
+            </button>
+          </div>
         }
       />
 
@@ -91,7 +108,7 @@ export default function DashboardPage({ health }) {
           </div>
         </div>
         <span className="text-[11px] text-slate-500">
-          Live probe checked: {formatCheckedTime(checkedAt)}
+          Live probe checked: {formatTimeIN(checkedAt)}
         </span>
       </section>
 

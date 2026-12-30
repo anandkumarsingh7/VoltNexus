@@ -198,6 +198,53 @@ export function SortIcon({ className }) {
   )
 }
 
+export function LockIcon({ className }) {
+  return (
+    <SvgBase className={className}>
+      <rect x="4" y="11" width="16" height="10" rx="2" />
+      <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+    </SvgBase>
+  )
+}
+
+export function KeyIcon({ className }) {
+  return (
+    <SvgBase className={className}>
+      <circle cx="8" cy="15" r="4" />
+      <path d="m10.8 12.2 9.2-9.2" />
+      <path d="m16 7 3 3" />
+      <path d="m18.5 4.5 2 2" />
+    </SvgBase>
+  )
+}
+
+export function DatabaseIcon({ className }) {
+  return (
+    <SvgBase className={className}>
+      <ellipse cx="12" cy="5" rx="8" ry="3" />
+      <path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5" />
+      <path d="M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6" />
+    </SvgBase>
+  )
+}
+
+export function ChevronDownIcon({ className }) {
+  return (
+    <SvgBase className={className}>
+      <path d="m6 9 6 6 6-6" />
+    </SvgBase>
+  )
+}
+
+export function ArrowLeftIcon({ className }) {
+  return (
+    <SvgBase className={className}>
+      <path d="M19 12H5" />
+      <path d="m11 18-6-6 6-6" />
+    </SvgBase>
+  )
+}
+
 export function NavIcon({ name, className = 'h-4 w-4 shrink-0' }) {
   switch (name) {
     case 'dashboard':

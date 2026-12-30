@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { DEMO_FLEET_ASSETS } from '../data/demoData.js'
+import { formatNumber } from '../utils/formatters.js'
 import { SearchIcon, SortIcon } from './Icons.jsx'
 import StatusPill from './StatusPill.jsx'
 
@@ -173,7 +174,7 @@ export default function FleetTable() {
                     </td>
                     <td className="px-3 py-3.5 capitalize text-slate-400">{asset.asset_level}</td>
                     <td className="px-3 py-3.5 font-mono text-slate-200 tabular-nums">
-                      {asset.cycles.toLocaleString()}
+                      {formatNumber(asset.cycles)}
                     </td>
                     <td className="px-3 py-3.5">
                       <div className="flex items-center gap-2">

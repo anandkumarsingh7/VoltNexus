@@ -15,15 +15,24 @@ export default function NotFoundPage() {
         badgeLabel="Not Found"
         badgeTone="warn"
         title="Return to a valid section"
-        description="Use the sidebar navigation or jump back to the live platform overview."
+        description="Use the sidebar navigation, return to the VoltNexus landing page, or open the interactive demo."
         footer={
-          <Link
-            to="/dashboard"
-            className="inline-flex items-center gap-1.5 text-sm font-medium text-emerald-400 hover:text-emerald-300 focus-visible:outline-2 focus-visible:outline-emerald-400"
-          >
-            <span>Go to Overview</span>
-            <ArrowRightIcon className="h-4 w-4" />
-          </Link>
+          <div className="flex flex-wrap items-center gap-4">
+            <Link
+              to="/"
+              className="inline-flex items-center gap-1.5 text-sm font-medium text-emerald-400 hover:text-emerald-300 focus-visible:outline-2 focus-visible:outline-emerald-400"
+            >
+              <span>Public Home</span>
+              <ArrowRightIcon className="h-4 w-4" />
+            </Link>
+            <Link
+              to="/demo"
+              className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-300 hover:text-white focus-visible:outline-2 focus-visible:outline-emerald-400"
+            >
+              <span>Interactive Demo</span>
+              <ArrowRightIcon className="h-4 w-4" />
+            </Link>
+          </div>
         }
       />
     </div>
